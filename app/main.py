@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 from datetime import datetime
 from typing import Any, Dict, List
@@ -9,6 +10,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+
+# The log keeps no text users typed and no secrets (the user's decision I; M6 review): the default
+# sink is INFO and up (the searched word is a DEBUG line), and a traceback never prints the values
+# of variables (loguru's `diagnose` would print, for example, the service token's secret).
+# LOG_LEVEL=DEBUG brings the words back for local debugging.
+def configure_log(sink=sys.stderr) -> int:
+    logger.remove()
+    return logger.add(sink, level=os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO", diagnose=False)
+
+
+configure_log()
+
 import service_auth
 from search_engine.search_ops import search_manual_mapping, search_color_mapping
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING

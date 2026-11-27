@@ -56,3 +56,41 @@ def test_the_service_does_not_start_without_a_secret(monkeypatch):
     monkeypatch.setenv("SERVICE_TOKEN_SECRET", "short")
     with pytest.raises(RuntimeError):
         main.load_dependencies()
+
+
+
+
+@pytest.fixture
+def log(monkeypatch):
+    import io
+
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    out = io.StringIO()
+    main.configure_log(out)
+    yield out
+    main.configure_log()
+
+
+def test_a_non_ascii_signature_is_a_401_and_a_traceback_prints_no_secret(client, log):
+    # A byte like 0xE9 in the signature made compare_digest raise TypeError: a 500 whose traceback
+    # (loguru's diagnose, on by default) printed the frame's secret into the log (M6 review).
+    header = {"Authorization": b"Bearer eyJhbGciOiJIUzI1NiJ9.e30.\xe9"}
+    assert client.get("/search_osm_tag_v2", params={"word": "cafe"}, headers=header).status_code == 401
+
+    def fails(secret):
+        raise TypeError("boom")
+
+    try:
+        fails(SECRET)
+    except TypeError as exc:
+        main.logger.opt(exception=exc).error("unexpected error")
+    assert "unexpected error" in log.getvalue() and SECRET not in log.getvalue()
+
+
+def test_the_default_log_has_no_debug_lines_and_settings_hide_the_password(log):
+    main.logger.debug("search_osm_tag_v2 word='an invented word'")
+    main.logger.info("an info line")
+    assert "an info line" in log.getvalue() and "an invented word" not in log.getvalue()
+    from search_engine.settings import Settings
+    settings = Settings("h", "m", "c", 0.5, "s", 1.0, 8080, "elastic", "invented-password")
+    assert "invented-password" not in repr(settings)

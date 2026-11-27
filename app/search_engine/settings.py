@@ -20,7 +20,7 @@ that names the variable (`float(None)` on a missing SEARCH_CONFIDENCE was a bare
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 DEFAULTS = {
@@ -51,7 +51,7 @@ class Settings:
     health_timeout: float
     port: int
     search_engine_user: str = "elastic"
-    search_engine_password: str = ""
+    search_engine_password: str = field(default="", repr=False)  # never in a log line or traceback
 
     @property
     def basic_auth(self):
