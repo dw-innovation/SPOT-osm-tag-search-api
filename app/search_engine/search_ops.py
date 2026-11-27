@@ -29,6 +29,28 @@ def construct_knn_query(query_vector):
     }
 
 
+# The placeholder values of the bundles: "any value", "a value the model fills in", "a number".
+PLACEHOLDERS = ("***any***", "***example***", "***numeric***")
+
+
+def lowercase_placeholders(imr):
+    """The bundle's filters with each placeholder value in lower case (NLP30).
+
+    Eight road bundles write `***ANY***`; the services that read the filters compared the
+    placeholder in lower case, so "a road" lost its `area:highway=***ANY***` part. Applied
+    to every answer, so an index filled before this change answers the same way.
+    """
+    if isinstance(imr, list):
+        return [lowercase_placeholders(part) for part in imr]
+    if isinstance(imr, dict):
+        out = {key: lowercase_placeholders(value) for key, value in imr.items()}
+        value = out.get("value")
+        if isinstance(value, str) and value.strip().lower() in PLACEHOLDERS:
+            out["value"] = value.strip().lower()
+        return out
+    return imr
+
+
 def search_manual_mapping(word, client, model, index_name, confidence=0.5, limit=1):
     """
     Search for a manual mapping of an OSM tag using both BM25 and k-NN search.
@@ -69,7 +91,7 @@ def search_manual_mapping(word, client, model, index_name, confidence=0.5, limit
                 continue
 
             search_results.append({
-                'imr': result['_source']['imr'],
+                'imr': lowercase_placeholders(result['_source']['imr']),
                 'cluster_id': result['_source']['cluster_id'],
                 "name": result['_source']['name'],
                 "score": result['_score'],

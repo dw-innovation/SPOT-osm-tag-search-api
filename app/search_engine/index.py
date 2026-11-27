@@ -3,6 +3,7 @@ import os
 from argparse import ArgumentParser
 
 import pandas as pd
+from app.search_engine.search_ops import lowercase_placeholders
 from app.search_engine.utils import OSMTag, encode, load_model, connect_search_engine
 from dotenv import load_dotenv
 from elasticsearch import Elasticsearch
@@ -82,7 +83,7 @@ def index_from_file(fpath: str, index_name: str, clear_index: bool, config: dict
     logger.info(f"Document indexing started.")
     for row in tqdm(data, total=len(data)):
         row = json.loads(row)
-        imr = row['imr']
+        imr = lowercase_placeholders(row['imr'])
         name = row['key'].strip().lower()
         cluster_id = row['cluster_id']
         descriptors = row['descriptors']
