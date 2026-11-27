@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from search_engine.search_ops import search_manual_mapping, search_color_mapping
-from search_engine.utils import search_engine_client, load_model, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
+from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
 # Initialize FastAPI app
 app = FastAPI()
@@ -32,7 +32,7 @@ SEARCH_ENGINE = search_engine_client()
 
 # Per-check deadline for /health. A health check that can hang is worse than
 # none, so this stays well below any uptime checker's own timeout.
-HEALTH_TIMEOUT = float(os.getenv("HEALTH_TIMEOUT_SECONDS", "5"))
+HEALTH_TIMEOUT = SETTINGS.health_timeout
 
 def _run_check(name: str, check):
     """Run one dependency check, recording latency and never raising."""

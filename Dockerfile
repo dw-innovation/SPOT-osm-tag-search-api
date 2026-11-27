@@ -22,4 +22,5 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 EXPOSE 8080
 
-CMD exec uvicorn main:app --port 8080 --host 0.0.0.0
+# PORT is read here (default 8080), as the README and .env.example say.
+CMD exec uvicorn main:app --port "${PORT:-8080}" --host 0.0.0.0

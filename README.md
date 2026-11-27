@@ -9,12 +9,16 @@ It maps natural language descriptors to relevant **OSM tag bundles**, using a hy
 
 ## 🚀 Quickstart
 
-### Start the virtual environment:
+### Start the service
 
 ```bash
+cp .env.example .env          # every setting has a default; edit what differs
 docker build -t op_semantic_engine:latest .
-docker run -dit -v $(pwd)/model:/app/model -p 80:8080 --env-file .env op_semantic_engine:latest
+docker run -dit -v $(pwd)/model:/app/model -p 8080:8080 --env-file .env op_semantic_engine:latest
 ```
+
+The service listens on `PORT` (default 8080) inside the container. `GET /health` answers 200 once
+Elasticsearch and the model are there, 503 otherwise.
 
 ### Indexing
 
@@ -47,9 +51,10 @@ python -m tests.validation.osm_tag_validation \
 It is important that tag-imr file should not contain duplicate entries. Run the following code to check the duplicates:
 
 ```bash
-python -m app.search_engine.check_duplicates \
+python -m tests.validation.check_duplicates \
 --input_file {e.g. imr-tag-db_v2.jsonl} \
 --output_file duplicates.txt
+```
 
 If duplicates.txt is not empty, contact with the data providers at the team.
 
@@ -65,16 +70,20 @@ A sample `docker-compose.yml` with an embedded Elasticsearch service is provided
 
 ## ⚙️ Environment Variables
 
-| Variable | Description |
-|----------|-------------|
-| `ELASTICSEARCH_URL` | URL of the Elasticsearch service (e.g. `http://localhost:9200`). |
-| `ELASTICSEARCH_INDEX` | Name of the index for tag bundle search. |
-| `SENT_TRANSFORMER` | Name of the sentence transformer model used for semantic vector search (e.g. `all-MiniLM-L6-v2`). |
-| `MANUAL_MAPPING` | Path to a static JSON file for manual OSM tag bundle mapping. |
-| `COLOR_MAPPING` | Path to a color-to-tag bundle mapping file (optional). |
-| `PORT` | Port the API will be served on (default: `5000`). |
+All are read once at start by `app/search_engine/settings.py`; each has a default, and a value
+that cannot be read stops the start with a message naming the variable.
 
-> **Note:** These values can be adjusted in the `.env` file. Be sure to define them before running the service.
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SEARCH_ENGINE_HOST` | `http://localhost:9200` | Elasticsearch URL (`ELASTICSEARCH_URL` is read when this is unset). |
+| `MANUAL_MAPPING` | `manual_mapping_v5` | Index (or alias) of the tag bundles. |
+| `COLOR_MAPPING` | `color_mappings` | Index (or alias) of the colours. |
+| `SEARCH_CONFIDENCE` | `0.5` | Lowest score a hit needs to be returned. |
+| `SENT_TRANSFORMER` | `sentence-transformers/all-mpnet-base-v2` | Sentence transformer, a Hugging Face name or a local folder (e.g. `/app/model/all-mpnet-base-v2`); it must give 768 numbers per text, as `es_configs/manual_mapping/mappings.json` expects. |
+| `HEALTH_TIMEOUT_SECONDS` | `5` | Deadline of each `/health` check. |
+| `PORT` | `8080` | Port inside the container (the Dockerfile's command reads it). |
+
+> **Note:** Put them in `.env` (see `.env.example`) or in the container's environment.
 
 ---
 

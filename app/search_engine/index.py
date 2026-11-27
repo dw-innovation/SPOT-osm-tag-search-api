@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 
 import pandas as pd
 from app.search_engine.search_ops import lowercase_placeholders
-from app.search_engine.utils import OSMTag, encode, load_model, connect_search_engine
+from app.search_engine.utils import SETTINGS, load_model
 from dotenv import load_dotenv
 from elasticsearch import Elasticsearch
 from elasticsearch import helpers
@@ -47,7 +47,7 @@ def index_from_file(fpath: str, index_name: str, clear_index: bool, config: dict
         - Indexes the documents in batches.
     """
     es = Elasticsearch(
-        os.getenv("SEARCH_ENGINE_HOST"),  # Elasticsearch endpoint
+        SETTINGS.search_engine_host,  # Elasticsearch endpoint
         request_timeout = 120
     )
 

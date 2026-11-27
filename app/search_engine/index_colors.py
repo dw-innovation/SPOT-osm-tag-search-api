@@ -5,14 +5,16 @@ from loguru import logger
 from elasticsearch import Elasticsearch
 import pandas as pd
 
+from app.search_engine.settings import load_settings
+
 load_dotenv()
 
 if __name__ == '__main__':
     # Name of the Elasticsearch index to create/populate
-    index_name = 'color_mappings'
+    index_name = load_settings().color_mapping
 
     es = Elasticsearch(
-        os.getenv("SEARCH_ENGINE_HOST"),  # Elasticsearch endpoint
+        load_settings().search_engine_host,  # Elasticsearch endpoint
         request_timeout = 120
     )
 
