@@ -20,9 +20,26 @@ docker run -dit -v $(pwd)/model:/app/model -p 8080:8080 --env-file .env op_seman
 The service listens on `PORT` (default 8080) inside the container. `GET /health` answers 200 once
 Elasticsearch and the model are there, 503 otherwise.
 
+### The bundle sheet and the index file
+
+`datasets/SPOT_OSM-tag-bundles.csv` is the bundle sheet (one row per bundle: `index` = the bundle
+id, `descriptors`, `area/point`, `core/prop`, `tags`), a copy of the used columns of the team's
+canonical key table. `datasets/imr-tag-search-indices.jsonl` is made from it, one row per
+descriptor with the bundle id as `cluster_id`, so search hits name the sheet's own bundles:
+
+```bash
+python -m app.search_engine.bundle_sheet            # after any change to the sheet
+python -m app.search_engine.bundle_sheet --check    # exit 1 when the index file drifts (the tests run it)
+python -m app.search_engine.bundle_sheet --sheet <other sheet .csv or .xlsx> --out <file.jsonl>
+```
+
+The sheet is checked first: rows without descriptors are skipped; a missing or repeated bundle id,
+a descriptor in two bundles, or a bundle without tags stops the conversion. Never edit the index
+file by hand.
+
 ### Indexing
 
-To index manual mappings (e.g. synonym_json_test.json), execute the following command.
+To index the bundles of `datasets/imr-tag-search-indices.jsonl`, execute the following command.
 
 ```bash
 bash scripts/index_manual_mapping.sh
@@ -35,7 +52,7 @@ To validate indexing, run the following command by changing the index_name and s
 ```bash
 python -m tests.validation.index_validation \
 --index_name manual_mapping_v4 \
---synonyms tests/search_data/imr-tag-search-indices.jsonl \
+--synonyms datasets/imr-tag-search-indices.jsonl \
 --validate singular
 ```
 
@@ -43,7 +60,7 @@ To check osm tags whether they are correctly defined.
 
 ```bash
 python -m tests.validation.osm_tag_validation \
---input_file {e.g. imr-tag-db_v2.jsonl} >> incorrectly_defined_osm_tags.txt
+--input_file datasets/imr-tag-search-indices.jsonl >> incorrectly_defined_osm_tags.txt
 ```
 
 ### Checking Duplicates
@@ -52,7 +69,7 @@ It is important that tag-imr file should not contain duplicate entries. Run the 
 
 ```bash
 python -m tests.validation.check_duplicates \
---input_file {e.g. imr-tag-db_v2.jsonl} \
+--input_file datasets/imr-tag-search-indices.jsonl \
 --output_file duplicates.txt
 ```
 
