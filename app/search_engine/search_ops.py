@@ -78,9 +78,37 @@ def search_manual_mapping(word, client, model, index_name, confidence=0.5, limit
 
         return search_results
 
+# British and other spellings of the colour words the colour sheet writes in US English.
+COLOUR_SPELLINGS = {"grey": "gray", "greyish": "grayish", "colour": "color", "aluminium": "aluminum"}
+
+
+def normalise_colour(word):
+    """A colour as the colour index stores its descriptors (TS13).
+
+    The index keeps each descriptor as one exact keyword in lower case ("light gray"), so
+    "Red", " dark  grey " or "Dark-Grey" missed. Lower case, hyphens and underscores as
+    spaces, single spaces, and "grey" as "gray".
+    """
+    text = str(word or "").lower().replace("-", " ").replace("_", " ")
+    return " ".join(COLOUR_SPELLINGS.get(part, part) for part in text.split())
+
+
+def colour_candidates(word):
+    """The normalised colour, then its last word ("dark blue" → "blue"), without repeats."""
+    colour = normalise_colour(word)
+    candidates = [colour] if colour else []
+    parts = colour.split()
+    if len(parts) > 1:
+        candidates.append(parts[-1])
+    return candidates
+
+
 def search_color_mapping(word, client, index_name, limit=1):
     """
     Search for color descriptor mappings in the color index using BM25.
+
+    The colour is normalised first (`normalise_colour`); a colour of several words that the
+    index does not know is tried by its last word ("dark blue" finds "blue").
 
     Args:
         word (str): The input color descriptor to search for.
@@ -90,20 +118,21 @@ def search_color_mapping(word, client, index_name, limit=1):
 
     Returns:
         dict or None: A dictionary with the matched 'name' and its corresponding 'color_values',
-                      or None if no match is found.
+                      or None if no match is found (the HTTP answer is then null; callers use
+                      the colour as written).
     """
-    resp = client.search(index=index_name,
-                         query=construct_bm25_query(query=word),
-                         source=["name", "color_values"],
-                         request_timeout=30)
+    for candidate in colour_candidates(word):
+        resp = client.search(index=index_name,
+                             query=construct_bm25_query(query=candidate),
+                             source=["name", "color_values"],
+                             request_timeout=30)
 
-    num_docs = resp['hits']['total']['value']
-    if num_docs == 0:
-        print("No document is matched")
-        return None
-    else:
+        if resp['hits']['total']['value'] == 0 or not resp['hits']['hits']:
+            continue
         result = resp['hits']['hits'][:limit][0]
         return {
             "name":  result['_source']['name'],
             "color_values": result['_source']["color_values"],
         }
+    print("No document is matched")
+    return None
