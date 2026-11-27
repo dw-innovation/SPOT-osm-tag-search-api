@@ -16,3 +16,10 @@ def test_inf26_the_image_does_not_run_as_root():
 def test_inf21_the_image_has_a_health_check_on_the_open_route():
     assert "HEALTHCHECK" in DOCKERFILE
     assert "/health" in DOCKERFILE
+
+
+def test_the_health_check_follows_port_and_there_is_no_access_log():
+    # M6 review: the check hard-coded 8080 while the service reads PORT; the access log's lines
+    # carry the searched word in the query string (decision I).
+    assert "os.environ.get('PORT', '8080')" in DOCKERFILE
+    assert "--no-access-log" in DOCKERFILE

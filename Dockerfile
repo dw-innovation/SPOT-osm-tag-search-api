@@ -29,7 +29,8 @@ USER app
 
 # /health needs no token (INF21); the model takes a while to load.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=8).read()"
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '8080'), timeout=8).read()"
 
-# PORT is read here (default 8080), as the README and .env.example say.
-CMD exec uvicorn main:app --port "${PORT:-8080}" --host 0.0.0.0
+# PORT is read here (default 8080), as the README and .env.example say. No access log: its lines
+# carry the query string, the searched word (decision I).
+CMD exec uvicorn main:app --port "${PORT:-8080}" --host 0.0.0.0 --no-access-log
