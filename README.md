@@ -108,6 +108,14 @@ that cannot be read stops the start with a message naming the variable.
 | `HEALTH_TIMEOUT_SECONDS` | `5` | Deadline of each `/health` check. |
 | `PORT` | `8080` | Port inside the container (the Dockerfile's command reads it). |
 
+Service token and Elasticsearch sign-in (read where they are used, not by `settings.py`'s defaults table):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SERVICE_TOKEN_SECRET` | none | **Secret**, at least 16 characters, shared by the SPOT services. Every route but `/health` needs `Authorization: Bearer <service token>` signed with it (FE1, TS10); the service does not start without it. `python app/service_auth.py mint --sub monitor --scope monitor --days 90` makes a read-only token for a monitor. |
+| `SERVICE_AUTH` | on | `off` switches the token check off (local development only). |
+| `SEARCH_ENGINE_USER` / `SEARCH_ENGINE_PASSWORD` | `elastic` / none | Sign-in to Elasticsearch, which runs with security on (INF8). No password means no sign-in. |
+
 > **Note:** Put them in `.env` (see `.env.example`) or in the container's environment.
 
 ---

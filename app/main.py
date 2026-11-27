@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+import service_auth
 from search_engine.search_ops import search_manual_mapping, search_color_mapping
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
@@ -40,6 +41,9 @@ MAX_WORD_LENGTH = 200
 @app.on_event("startup")
 def load_dependencies() -> None:
     global MODEL, SEARCH_ENGINE
+    problem = service_auth.startup_problem()
+    if problem:
+        raise RuntimeError(problem)
     MODEL = load_model()
     SEARCH_ENGINE = search_engine_client()
 
@@ -49,6 +53,23 @@ def error_response(status_code: int, error_type: str, message: str) -> JSONRespo
     starts with the errorType."""
     return JSONResponse(status_code=status_code, content={
         "status": "error", "errorType": error_type, "message": f"{error_type}: {message}"})
+
+
+# Routes that need no token: the health check (an uptime checker has no credentials; it exposes no data).
+OPEN_PATHS = ("/health",)
+
+
+@app.middleware("http")
+async def require_service_token(request: Request, call_next):
+    """Every route but /health needs the service token (FE1, TS10); a monitor token is read-only
+    and every route here only reads."""
+    if request.method != "OPTIONS" and request.url.path not in OPEN_PATHS:
+        try:
+            claims = service_auth.authorize(request.headers)
+        except service_auth.ServiceTokenError as exc:
+            return error_response(status.HTTP_401_UNAUTHORIZED, "unauthenticated", str(exc))
+        request.state.caller = claims["sub"]
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)

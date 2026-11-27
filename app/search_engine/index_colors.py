@@ -53,5 +53,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     settings = load_settings()
-    es = Elasticsearch(settings.search_engine_host, request_timeout=120)  # Elasticsearch endpoint
+    es = Elasticsearch(settings.search_engine_host, request_timeout=120,
+                       **({"basic_auth": settings.basic_auth} if settings.basic_auth else {}))  # Elasticsearch endpoint
     index_colours(es, settings.color_mapping, args.csv, keep=args.keep)

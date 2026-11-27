@@ -11,3 +11,9 @@ def test_one_gigabyte_of_heap():
 
 def test_the_disk_watermarks_stay_on():
     assert "threshold_enabled=false" not in COMPOSE
+
+
+def test_security_on_and_the_port_on_loopback_only_inf8():
+    assert "xpack.security.enabled=true" in COMPOSE
+    assert "xpack.security.enabled=false" not in COMPOSE
+    assert '"127.0.0.1:9200:9200"' in COMPOSE

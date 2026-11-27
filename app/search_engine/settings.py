@@ -10,6 +10,9 @@ that names the variable (`float(None)` on a missing SEARCH_CONFIDENCE was a bare
     SEARCH_CONFIDENCE        lowest score a hit needs to be returned
     SENT_TRANSFORMER         sentence transformer: a Hugging Face name or a local folder;
                              it must give 768 numbers per text (es_configs/.../mappings.json)
+    SEARCH_ENGINE_USER       Elasticsearch user (default "elastic"), used with the password below
+    SEARCH_ENGINE_PASSWORD   Elasticsearch password; unset = no sign-in (Elasticsearch with its security
+                             off, local development only: INF8, a server runs it with security on)
     HEALTH_TIMEOUT_SECONDS   deadline of each /health check
     PORT                     the container's port (read by the Dockerfile's command)
 """
@@ -47,6 +50,13 @@ class Settings:
     sent_transformer: str
     health_timeout: float
     port: int
+    search_engine_user: str = "elastic"
+    search_engine_password: str = ""
+
+    @property
+    def basic_auth(self):
+        """The (user, password) pair for Elasticsearch, or None without a password."""
+        return (self.search_engine_user, self.search_engine_password) if self.search_engine_password else None
 
 
 def _text(env: Mapping[str, str], name: str) -> str:
@@ -79,4 +89,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         sent_transformer=_text(env, "SENT_TRANSFORMER"),
         health_timeout=_number(env, "HEALTH_TIMEOUT_SECONDS", minimum=0),
         port=_number(env, "PORT", kind=int, minimum=1),
+        search_engine_user=(env.get("SEARCH_ENGINE_USER") or "elastic").strip(),
+        search_engine_password=env.get("SEARCH_ENGINE_PASSWORD") or "",
     )
