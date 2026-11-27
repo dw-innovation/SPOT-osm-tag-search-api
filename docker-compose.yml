@@ -5,8 +5,9 @@ services:
     environment:
       - xpack.security.enabled=false
       - discovery.type=single-node
-      - ES_JAVA_OPTS=-Xmx4g
-      - cluster.routing.allocation.disk.threshold_enabled=false
+      # About 9,000 small documents (under 30 MB of vectors): 1 GB of heap is plenty (TS18).
+      # The disk watermarks stay on, so a full disk makes the index read-only instead of corrupt.
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
     ports:
       - "9200:9200"
     networks:
