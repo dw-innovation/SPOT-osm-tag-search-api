@@ -31,8 +31,19 @@ GOLDEN = {
 }
 
 
+def headers():
+    """The service token (FE1): signed with TAG_SEARCH_TEST_SECRET when it is set (the service
+    checks one), nothing otherwise (a service run with SERVICE_AUTH=off)."""
+    secret = os.getenv("TAG_SEARCH_TEST_SECRET", "")
+    if not secret:
+        return {}
+    from app import service_auth
+
+    return {"Authorization": "Bearer " + service_auth.mint(secret, "live-test")}
+
+
 def get(path, **params):
-    request = f"{URL}{path}?{urllib.parse.urlencode(params)}"
+    request = urllib.request.Request(f"{URL}{path}?{urllib.parse.urlencode(params)}", headers=headers())
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status, json.load(response)
