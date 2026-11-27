@@ -1,0 +1,34 @@
+name: Tests
+
+# The test suite needs no Elasticsearch, model or network (TS16); the index file is checked
+# against the bundle sheet it is made from (TS3).
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: The index file matches the bundle sheet
+        run: python -m app.search_engine.bundle_sheet --check
+
+      - name: Install
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements.txt pytest "httpx<0.28"
+
+      - name: Test
+        run: python -m pytest -q
