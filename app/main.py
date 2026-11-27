@@ -3,9 +3,12 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List
 
-from fastapi import FastAPI, Request, status
+from elasticsearch import ApiError, TransportError
+from fastapi import FastAPI, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from loguru import logger
 from search_engine.search_ops import search_manual_mapping, search_color_mapping
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
@@ -24,11 +27,51 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-# Load a machine learning model used for search scoring or embedding
-MODEL = load_model()
+# The sentence transformer and the Elasticsearch client, set at start (`load_dependencies`), so
+# importing this module (the tests) loads no model.
+MODEL = None
+SEARCH_ENGINE = None
 
-# Connect to the search engine client (e.g., Elasticsearch)
-SEARCH_ENGINE = search_engine_client()
+# Input limits of /search_osm_tag_v2 (TS12). Callers ask for 1 (NLP, frontend) or 5 (chat).
+MAX_LIMIT = 50
+MAX_WORD_LENGTH = 200
+
+
+@app.on_event("startup")
+def load_dependencies() -> None:
+    global MODEL, SEARCH_ENGINE
+    MODEL = load_model()
+    SEARCH_ENGINE = search_engine_client()
+
+
+def error_response(status_code: int, error_type: str, message: str) -> JSONResponse:
+    """An error as the other SPOT services answer it: status, errorType, and a message that
+    starts with the errorType."""
+    return JSONResponse(status_code=status_code, content={
+        "status": "error", "errorType": error_type, "message": f"{error_type}: {message}"})
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_input(request: Request, exc: RequestValidationError) -> JSONResponse:
+    problems = "; ".join(
+        f"{'.'.join(str(part) for part in error['loc'][1:]) or 'request'}: {error['msg']}"
+        for error in exc.errors())
+    return error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalidInput", problems)
+
+
+@app.exception_handler(ApiError)
+@app.exception_handler(TransportError)
+def search_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    logger.error(f"{request.url.path}: Elasticsearch failed: {type(exc).__name__}: {exc}")
+    return error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "searchUnavailable",
+                          f"the search index did not answer ({type(exc).__name__})")
+
+
+@app.exception_handler(Exception)
+def internal_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.opt(exception=exc).error(f"{request.url.path}: unexpected error")
+    return error_response(status.HTTP_500_INTERNAL_SERVER_ERROR, "internalError",
+                          f"{type(exc).__name__} (see the service log)")
 
 # Per-check deadline for /health. A health check that can hang is worse than
 # none, so this stays well below any uptime checker's own timeout.
@@ -106,13 +149,16 @@ def health() -> JSONResponse:
 
 
 @app.get("/search_osm_tag_v2")
-def func_search_in_manual_mapping(word: str, limit: int):
+def func_search_in_manual_mapping(
+        word: str = Query(..., max_length=MAX_WORD_LENGTH),
+        limit: int = Query(1, ge=1, le=MAX_LIMIT)):
     """
     Search for OSM (OpenStreetMap) tags using a manually defined mapping index.
 
     Args:
-        word (str): The search keyword to look up in the manual mapping.
-        limit (int): Maximum number of results to return.
+        word (str): The search keyword to look up in the manual mapping (at most 200 characters;
+            empty or blank is no match: `[]`).
+        limit (int): Maximum number of results to return, 1 to 50 (default 1).
 
     Returns:
         List[Dict]: A list of matched results with scores and tags.
@@ -121,16 +167,31 @@ def func_search_in_manual_mapping(word: str, limit: int):
         This endpoint uses a custom search engine and preloaded model to perform
         a semantic search over a manually curated OSM tag index. The results are
         filtered by confidence threshold and limited by the `limit` parameter.
+        Input that does not fit is a 422 `invalidInput`; Elasticsearch failing is a 503
+        `searchUnavailable` (TS12). The log has the hits' names and scores; the word itself
+        only at DEBUG level, since it is part of what a user typed.
     """
-    return search_manual_mapping(word=word,
-                                 model=MODEL,
-                                 client=SEARCH_ENGINE,
-                                 limit=limit,
-                                 confidence=SEARCH_CONFIDENCE,
-                                 index_name=MANUAL_MAPPING)
+    started = time.monotonic()
+    word = " ".join(word.split())
+    if not word:
+        logger.info("search_osm_tag_v2: empty word, no match")
+        return []
+    results = search_manual_mapping(word=word,
+                                    model=MODEL,
+                                    client=SEARCH_ENGINE,
+                                    limit=limit,
+                                    confidence=SEARCH_CONFIDENCE,
+                                    index_name=MANUAL_MAPPING)
+    logger.debug(f"search_osm_tag_v2 word={word!r}")
+    logger.info("search_osm_tag_v2 limit={} hits={} top={} ms={}".format(
+        limit, len(results),
+        [(hit["name"], round(hit["score"], 3)) for hit in results[:3]],
+        int((time.monotonic() - started) * 1000)))
+    return results
+
 
 @app.get("/color_mapping")
-def func_color_mapping(color: str):
+def func_color_mapping(color: str = Query(..., max_length=MAX_WORD_LENGTH)):
     """
     Search for a tag mapping related to a given color.
 

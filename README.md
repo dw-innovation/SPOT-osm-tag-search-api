@@ -87,6 +87,18 @@ that cannot be read stops the start with a message naming the variable.
 
 ---
 
+## 🔎 Endpoints
+
+- `GET /search_osm_tag_v2?word=<text>&limit=<1–50, default 1>`: the best bundles for a word, each
+  with `imr`, `cluster_id` (the bundle id), `name`, `score` and `descriptors`. A blank word is no
+  match (`[]`); a word over 200 characters or a limit outside 1–50 is a 422.
+- `GET /color_mapping?color=<text>`: the OSM values of a colour, or `null`.
+- `GET /health`: 200 when Elasticsearch and the model answer, else 503.
+
+Errors are JSON: `{"status": "error", "errorType": "invalidInput" | "searchUnavailable" |
+"internalError", "message": "<errorType>: …"}` (422, 503, 500). The log names the hits and their
+scores for each search; the word itself is logged only at DEBUG level.
+
 ## 🔑 Features
 
 - Maps arbitrary text descriptions (e.g. "train tracks", "brown bench") to structured OSM tag bundles

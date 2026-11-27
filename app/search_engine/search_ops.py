@@ -1,3 +1,6 @@
+from loguru import logger
+
+
 def construct_bm25_query(query):
     """
     Construct a BM25 full-text search query on the 'name' field.
@@ -11,12 +14,16 @@ def construct_bm25_query(query):
     return {"match": {"name": query}}
 
 
-def construct_knn_query(query_vector):
+DEFAULT_SIZE = 10  # Elasticsearch's own page size, and the k of the vector search
+
+
+def construct_knn_query(query_vector, k=DEFAULT_SIZE):
     """
     Construct a k-NN (vector similarity) search query.
 
     Args:
         query_vector (List[float]): The embedding vector for the input query.
+        k (int): Nearest neighbours to take (10; more only when more results are asked for).
 
     Returns:
         dict: A k-NN query compatible with Elasticsearch's approximate vector search.
@@ -24,8 +31,8 @@ def construct_knn_query(query_vector):
     return {
         "field": "embeddings",
         "query_vector": query_vector,
-        "k": 10,
-        "num_candidates": 100
+        "k": k,
+        "num_candidates": max(100, k)
     }
 
 
@@ -70,15 +77,19 @@ def search_manual_mapping(word, client, model, index_name, confidence=0.5, limit
         Combines semantic vector search and keyword match using hybrid search.
     """
     query_vector = model.encode(word)
+    # Up to 10 results the request is as it always was; more (the endpoint allows 50) ask
+    # Elasticsearch for that many, which answered 10 at most whatever the limit (TS12).
+    more = {"size": limit} if limit > DEFAULT_SIZE else {}
     resp = client.search(index=index_name,
                          query=construct_bm25_query(query=word),
-                         knn=construct_knn_query(query_vector),
+                         knn=construct_knn_query(query_vector, k=max(DEFAULT_SIZE, limit)),
                          source=["imr", "name", "cluster_id", "descriptors"],
-                         request_timeout=30)
+                         request_timeout=30,
+                         **more)
 
     num_docs = resp['hits']['total']['value']
     if num_docs == 0:
-        print("No document is matched")
+        logger.info("search_manual_mapping: no document matched")
         return []
 
     else:
@@ -156,5 +167,5 @@ def search_color_mapping(word, client, index_name, limit=1):
             "name":  result['_source']['name'],
             "color_values": result['_source']["color_values"],
         }
-    print("No document is matched")
+    logger.info("search_color_mapping: no colour matched")
     return None
