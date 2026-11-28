@@ -24,7 +24,7 @@ configure_log()
 
 import service_auth
 from search_engine import bundle_sheet
-from search_engine.search_ops import search_manual_mapping, search_color_mapping
+from search_engine.search_ops import search_manual_mapping, search_color_mapping, search_fused, SearchFailed
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
 # Initialize FastAPI app
@@ -46,6 +46,20 @@ app.add_middleware(
 # importing this module (the tests) loads no model.
 MODEL = None
 SEARCH_ENGINE = None
+
+# How a word is scored (TS1, TS4): S1 (`norm`, the branch's default) or the sum of before (`sum`).
+SEARCH_FUSION = SETTINGS.search_fusion
+
+
+def find_bundles(word: str, limit: int):
+    """The best bundles for a word, by the fusion SEARCH_FUSION names."""
+    if SEARCH_FUSION == "sum":
+        return search_manual_mapping(word=word, model=MODEL, client=SEARCH_ENGINE, limit=limit,
+                                     confidence=SEARCH_CONFIDENCE, index_name=MANUAL_MAPPING)
+    return search_fused(word=word, model=MODEL, client=SEARCH_ENGINE, limit=limit,
+                        index_name=MANUAL_MAPPING, no_match=SETTINGS.search_no_match,
+                        weight=SETTINGS.search_fusion_weight)
+
 
 # Input limits of /search_osm_tag_v2 (TS12). Callers ask for 1 (NLP, frontend) or 5 (chat).
 MAX_LIMIT = 50
@@ -96,6 +110,7 @@ def invalid_input(request: Request, exc: RequestValidationError) -> JSONResponse
 
 @app.exception_handler(ApiError)
 @app.exception_handler(TransportError)
+@app.exception_handler(SearchFailed)
 def search_unavailable(request: Request, exc: Exception) -> JSONResponse:
     logger.error(f"{request.url.path}: Elasticsearch failed: {type(exc).__name__}: {exc}")
     return error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "searchUnavailable",
@@ -211,12 +226,7 @@ def func_search_in_manual_mapping(
     if not word:
         logger.info("search_osm_tag_v2: empty word, no match")
         return []
-    results = search_manual_mapping(word=word,
-                                    model=MODEL,
-                                    client=SEARCH_ENGINE,
-                                    limit=limit,
-                                    confidence=SEARCH_CONFIDENCE,
-                                    index_name=MANUAL_MAPPING)
+    results = find_bundles(word, limit)
     logger.debug(f"search_osm_tag_v2 word={word!r}")
     logger.info("search_osm_tag_v2 limit={} hits={} top={} ms={}".format(
         limit, len(results),

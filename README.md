@@ -135,7 +135,10 @@ that cannot be read stops the start with a message naming the variable.
 | `SEARCH_ENGINE_HOST` | `http://localhost:9200` | Elasticsearch URL (`ELASTICSEARCH_URL` is read when this is unset). |
 | `MANUAL_MAPPING` | `manual_mapping_v5` | Index (or alias) of the tag bundles. |
 | `COLOR_MAPPING` | `color_mappings` | Index (or alias) of the colours. |
-| `SEARCH_CONFIDENCE` | `0.5` | Lowest score a hit needs to be returned. |
+| `SEARCH_FUSION` | `norm` | How the keyword match (BM25) and the meaning (the cosine of the embeddings) combine. `norm` (S1, TS1): per bundle, `w * (its best BM25 / the word's best BM25) + (1 - w) * (its best cosine)`, a score from 0 to 1, each bundle once, ties to the higher cosine (TS15). `sum`: the raw BM25 plus the kNN score per descriptor, as before (one shared word outweighed the meaning; every word matched). See "How a word is scored". |
+| `SEARCH_FUSION_WEIGHT` | `0.2` | `w` of `norm`. |
+| `SEARCH_NO_MATCH` | `0.425` | `norm` only: a bundle scoring below it is no match, so an invented word answers `[]` (TS4); `0` turns it off. Calibrated for the default model; `0.51` for the multilingual one. |
+| `SEARCH_CONFIDENCE` | `0.5` | `sum` only: lowest score a hit needs to be returned (its kNN part is never below 0.5, so 0.5 keeps every word). |
 | `SENT_TRANSFORMER` | `sentence-transformers/all-mpnet-base-v2` | Sentence transformer, a Hugging Face name or a local folder (e.g. `/app/model/all-mpnet-base-v2`); it must give 768 numbers per text, as `es_configs/manual_mapping/mappings.json` expects. |
 | `HEALTH_TIMEOUT_SECONDS` | `5` | Deadline of each `/health` check. |
 | `PORT` | `8080` | Port inside the container (the Dockerfile's command reads it). |
@@ -150,6 +153,22 @@ Service token and Elasticsearch sign-in (read where they are used, not by `setti
 | `BUNDLE_LIST` | the repository's `datasets/SPOT_OSM-tag-bundles.csv` (`/app/datasets/…` in the image) | The tag list `GET /bundles` serves; read again when the file changes. |
 
 > **Note:** Put them in `.env` (see `.env.example`) or in the container's environment.
+
+### How a word is scored
+
+The index holds one document per descriptor (its name, its embedding, its bundle). With
+`SEARCH_FUSION=norm` (the default) one `msearch` sends three searches: BM25 on the name (top 200),
+the cosine of the same hits, and the exact cosine of every descriptor (top 100; a script score,
+since the index holds about 10,000 vectors). Each bundle takes its best BM25 and its best cosine,
+and scores `0.2 * BM25 / the word's best BM25 + 0.8 * cosine`; the bundle answers with its best
+descriptor. Measured on the bundle lab's retrieval test with the 932-bundle list (hit@1, before ->
+after): phrases users wrote 0.762 -> 0.778 (held-out 0.734 -> 0.762), iD preset terms 0.439 ->
+0.483, every descriptor still finds its own bundle. A word below `SEARCH_NO_MATCH` is no match:
+the 0.425 keeps 99% of the right first answers and drops about three quarters of invented words.
+
+**The analyzer (TS14)** stays: putting the word splitter first, or adding the word pairs written
+together ("street light" / "streetlight") as a second field, changed nothing measurable on the same
+test (the meaning already joins such pairs), so the index is not rebuilt for it.
 
 ---
 

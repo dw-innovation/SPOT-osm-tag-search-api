@@ -39,6 +39,8 @@ def service(monkeypatch):
     index = InventedIndex()
     monkeypatch.setattr(main, "MODEL", InventedModel())
     monkeypatch.setattr(main, "SEARCH_ENGINE", index)
+    # These checks are of the endpoint and of the sum's request (the fused search: test_fusion_ts1_ts4_ts15.py)
+    monkeypatch.setattr(main, "SEARCH_FUSION", "sum")
     # Not `with TestClient(...)`: the start would load the real model.
     return TestClient(main.app, raise_server_exceptions=False), index
 
