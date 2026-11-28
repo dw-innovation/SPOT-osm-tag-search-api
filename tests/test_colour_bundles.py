@@ -31,7 +31,7 @@ def test_every_descriptor_is_in_one_row_only():
 
 def test_colours_people_name_that_had_no_row():
     # each was searched as written before, and no OSM colour value matched it
-    for word, value in [("anthracite", "grey"), ("turquoise", "blue"), ("cyan", "blue"), ("dark green", "green"),
+    for word, value in [("anthracite", "grey"), ("turquoise", "blue"), ("cyan", "blue"), ("graphite", "gray"),
                         ("terracotta", "orange"), ("bronze", "brown"), ("golden", "yellow")]:
         found = values_of(word)
         assert len(found) == 1 and value in found[0], (word, found)
