@@ -3,6 +3,7 @@ import os
 from argparse import ArgumentParser
 
 import pandas as pd
+from app.search_engine.index_meta import meta_for
 from app.search_engine.reindex import document_id, rebuild
 from app.search_engine.search_ops import lowercase_placeholders
 from app.search_engine.utils import SETTINGS, load_model
@@ -58,7 +59,8 @@ def index_from_file(fpath: str, index_name: str, config: dict, keep: int = 2, cl
                        deleting the live index first took the search down for minutes.
 
     Behavior:
-        - Creates `<index_name>-<UTC time>` with the given settings and mappings.
+        - Creates `<index_name>-<UTC time>` with the given settings and mappings, the mappings'
+          `_meta` naming the model and a probe vector (TS2).
         - Encodes each descriptor with the model and sends the documents in batches, each with a
           fixed id; a failed document or a wrong count stops the run and deletes the new index.
         - Points the alias `index_name` at the new index in one atomic step, then deletes the
@@ -83,6 +85,8 @@ def index_from_file(fpath: str, index_name: str, config: dict, keep: int = 2, cl
     model = load_model()
     logger.info(f"ML model is loaded.")
 
+    # The model goes with the index (TS2: index_meta.py)
+    mappings = {**mappings, "_meta": meta_for(model, SETTINGS.sent_transformer)}
     documents = manual_mapping_documents(tqdm(data, total=len(data)), model)
     result = rebuild(es, index_name, documents, settings=settings, mappings=mappings, keep=keep)
     logger.info(f"{result['count']} tags indexed in {result['index']}, now searched as {index_name}.")

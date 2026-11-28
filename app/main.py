@@ -24,6 +24,7 @@ configure_log()
 
 import service_auth
 from search_engine import bundle_sheet
+from search_engine import index_meta
 from search_engine.search_ops import search_manual_mapping, search_color_mapping, search_fused, SearchFailed
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
@@ -160,10 +161,14 @@ def _check_elasticsearch() -> str:
 
 
 def _check_model() -> str:
-    """The sentence transformer is loaded once at import; confirm it is there."""
+    """The sentence transformer is loaded at start and embeds words as the index's vectors were made (TS2)."""
     if MODEL is None:
         raise RuntimeError("sentence transformer not loaded")
-    return "sentence transformer loaded"
+    meta = index_meta.read_meta(SEARCH_ENGINE.options(request_timeout=HEALTH_TIMEOUT), MANUAL_MAPPING)
+    problem = index_meta.model_problem(meta, MODEL)
+    if problem:
+        raise RuntimeError(problem)
+    return "sentence transformer loaded" + ("" if meta.get("probe") else " (the index records no model)")
 
 
 @app.get("/health")

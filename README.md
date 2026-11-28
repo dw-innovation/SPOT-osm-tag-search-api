@@ -166,6 +166,12 @@ after): phrases users wrote 0.762 -> 0.778 (held-out 0.734 -> 0.762), iD preset 
 0.483, every descriptor still finds its own bundle. A word below `SEARCH_NO_MATCH` is no match:
 the 0.425 keeps 99% of the right first answers and drops about three quarters of invented words.
 
+**The multilingual model (S2, TS2).** `SENT_TRANSFORMER=sentence-transformers/paraphrase-multilingual-mpnet-base-v2`
+(768 numbers too, so the mapping stays) with `SEARCH_NO_MATCH=0.51`, then fill the index again with
+that model: non-English words users wrote find their bundle first 0.15 -> 0.45 of the time, English a
+little less often (0.778 -> 0.766). The index records the model it was filled with (`_meta`), and
+`/health` is a 503 naming the mismatch when the service runs another one.
+
 **The analyzer (TS14)** stays: putting the word splitter first, or adding the word pairs written
 together ("street light" / "streetlight") as a second field, changed nothing measurable on the same
 test (the meaning already joins such pairs), so the index is not rebuilt for it.
@@ -184,7 +190,8 @@ test (the meaning already joins such pairs), so the index is not rebuilt for it.
   `GET /bundles/<id>`: one bundle (404 `bundleNotFound`). A list that fails its checks is a 503
   `bundleListUnavailable`, never a partial list.
 - `GET /color_mapping?color=<text>`: the OSM values of a colour, or `null`.
-- `GET /health`: 200 when Elasticsearch and the model answer, else 503.
+- `GET /health`: 200 when Elasticsearch and the model answer and the index was filled with the
+  running model (TS2), else 503.
 
 Every route but `/health` needs the service token (a `monitor` token too: every route only
 reads). Errors are JSON: `{"status": "error", "errorType": "invalidInput" | "searchUnavailable" |
