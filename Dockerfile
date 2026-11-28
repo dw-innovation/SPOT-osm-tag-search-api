@@ -20,6 +20,10 @@ RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app
 
 COPY --chown=app:app app /app
 
+# The tag list, served read-only at GET /bundles (decision B); the index file is made from it.
+COPY --chown=app:app datasets/SPOT_OSM-tag-bundles.csv /app/datasets/SPOT_OSM-tag-bundles.csv
+ENV BUNDLE_LIST=/app/datasets/SPOT_OSM-tag-bundles.csv
+
 COPY requirements.txt /app
 
 RUN pip install --no-cache-dir -r /app/requirements.txt

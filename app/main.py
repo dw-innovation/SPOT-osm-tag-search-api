@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from elasticsearch import ApiError, TransportError
-from fastapi import FastAPI, Query, Request, status
+from fastapi import FastAPI, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +23,7 @@ def configure_log(sink=sys.stderr) -> int:
 configure_log()
 
 import service_auth
+from search_engine import bundle_sheet
 from search_engine.search_ops import search_manual_mapping, search_color_mapping
 from search_engine.utils import search_engine_client, load_model, SETTINGS, MANUAL_MAPPING, SEARCH_CONFIDENCE, COLOR_MAPPING
 
@@ -222,6 +223,67 @@ def func_search_in_manual_mapping(
         [(hit["name"], round(hit["score"], 3)) for hit in results[:3]],
         int((time.monotonic() - started) * 1000)))
     return results
+
+
+# The tag list (decision B): `GET /bundles` serves the one list, `datasets/SPOT_OSM-tag-bundles.csv`, as
+# the image holds it (`BUNDLE_LIST`, default the repository's file). Read-only, behind the service token
+# like every route but /health; read again when the file changes.
+_BUNDLE_LIST: dict = {"stamp": None, "list": None, "by_id": None}
+
+
+def bundle_list_path() -> str:
+    return os.getenv("BUNDLE_LIST") or str(bundle_sheet.SHEET)
+
+
+def current_bundle_list() -> dict:
+    path = bundle_list_path()
+    stat = os.stat(path)
+    stamp = (path, stat.st_mtime_ns, stat.st_size)
+    if _BUNDLE_LIST["stamp"] != stamp:
+        listed = bundle_sheet.bundle_list(path)
+        _BUNDLE_LIST.update(stamp=stamp, list=listed, by_id={b["id"]: b for b in listed["bundles"]})
+    return _BUNDLE_LIST
+
+
+def _bundle_list_or_error():
+    try:
+        return current_bundle_list(), None
+    except (OSError, ValueError) as exc:
+        logger.error(f"/bundles: the tag list cannot be served: {exc}")
+        return None, error_response(status.HTTP_503_SERVICE_UNAVAILABLE, "bundleListUnavailable",
+                                    f"the tag list cannot be read ({type(exc).__name__}); see the service log")
+
+
+@app.get("/bundles")
+def bundles(request: Request):
+    """The whole tag list: `version` (the first 16 hex digits of the list file's sha256), `count`
+    and `bundles`, each with `id`, `name` (its first descriptor), `descriptors`, `tags` (as the
+    list writes them), `imr` (the filters the search returns), `area_point`, `core_prop` and `row`
+    (its line in the list). The version is also the ETag: a request with `If-None-Match` and the
+    same version gets a 304 without a body."""
+    cached, problem = _bundle_list_or_error()
+    if problem:
+        return problem
+    listed = cached["list"]
+    etag = f'"{listed["version"]}"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if etag in [tag.strip() for tag in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return JSONResponse(content=listed, headers=headers)
+
+
+@app.get("/bundles/{bundle_id}")
+def bundle(bundle_id: str):
+    """One bundle of the list by its id (as in `/bundles`, with the list's `version`); 404
+    `bundleNotFound` for an id the list does not have."""
+    cached, problem = _bundle_list_or_error()
+    if problem:
+        return problem
+    found = cached["by_id"].get(bundle_id.strip().lower())
+    if found is None:
+        return error_response(status.HTTP_404_NOT_FOUND, "bundleNotFound", "no bundle with this id in the tag list")
+    return JSONResponse(content={**found, "version": cached["list"]["version"]},
+                        headers={"ETag": f'"{cached["list"]["version"]}"', "Cache-Control": "no-cache"})
 
 
 @app.get("/color_mapping")
