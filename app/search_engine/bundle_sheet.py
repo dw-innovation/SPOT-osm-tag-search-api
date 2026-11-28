@@ -168,6 +168,12 @@ def lint(rows: list[dict], header: list[str] | None = None, raw: str | None = No
         errors.append(f"row 1: the columns must be {','.join(COLUMNS)} (found {','.join(header)})")
     for number, row in enumerate(rows, start=2):
         cells = {name: (row.get(name) or "") for name in COLUMNS}
+        if row.get(None):
+            # M8 review: an unquoted comma (in the tags, say) made a cell the list has no column for,
+            # and --tidy then wrote the row without it
+            errors.append(f"row {number}: {len(COLUMNS) + len(row[None])} cells, the list has {len(COLUMNS)} "
+                          "columns (quote a field that holds a comma)")
+            continue
         if not any(value.strip() for value in row.values() if isinstance(value, str)):
             errors.append(f"row {number}: empty row (delete it)")
             continue
@@ -261,11 +267,18 @@ def read_list(path: str | Path) -> tuple[list[str], list[dict], str]:
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw.decode("cp1252")
+    except UnicodeDecodeError as exc:
+        # M8 review: a cp1252 file used to be read anyway and then passed as "UTF-8"
+        line = raw[:exc.start].count(b"\n") + 1
+        raise ValueError(f"{path}: row {line} is not UTF-8 (save the list as UTF-8)") from None
     reader = csv.reader(io.StringIO(text, newline=""))
     header = next(reader, [])
-    rows = [dict(zip(header, cells)) for cells in reader]
+    rows = []
+    for cells in reader:
+        row = dict(zip(header, cells))
+        if len(cells) > len(header):
+            row[None] = cells[len(header):]   # kept for lint: zip would drop them silently
+        rows.append(row)
     return header, rows, text
 
 
@@ -423,6 +436,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--changes", metavar="OLD",
                         help="print what the list changes against an older copy (Markdown), and stop")
     args = parser.parse_args(argv)
+    try:
+        return _main(args)
+    except ValueError as exc:   # a list that cannot be read (not UTF-8, a missing column in Excel)
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _main(args) -> int:
     strict = args.strict or Path(args.sheet).resolve() == SHEET.resolve() or bool(args.from_xlsx) or args.tidy
 
     if args.changes:

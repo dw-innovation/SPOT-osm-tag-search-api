@@ -192,3 +192,25 @@ def test_the_readme_says_how_to_edit_the_tag_list():
     assert "#### How to edit the tag list" in readme
     for command in ("--to-xlsx", "--from-xlsx", "--changes", "--tidy", "GET /bundles"):
         assert command in readme
+
+
+def test_an_unquoted_comma_fails_and_tidy_does_not_drop_the_cell(tmp_path, capsys):
+    """M8 review: a sixth cell was dropped when the row was read, so --tidy wrote the row without
+    `amenity=pub` and exited 0."""
+    body = f"{A},cafe,point,core,amenity=cafe\n{B},pub|bar,point,core,amenity=bar, amenity=pub\n"
+    path = write(tmp_path, body)
+    errors, _ = strict_errors(path)
+    assert any(e.startswith("row 3: 6 cells, the list has 5 columns") for e in errors)
+    assert main(["--sheet", str(path), "--out", str(tmp_path / "i.jsonl"), "--tidy"]) == 1
+    assert "amenity=pub" in path.read_text(encoding="utf-8")        # nothing written
+    assert main(["--sheet", str(path), "--out", str(tmp_path / "i.jsonl"), "--check"]) == 1
+
+
+def test_a_list_not_in_utf8_fails_and_names_its_row(tmp_path, capsys):
+    """M8 review: a cp1252 file was read as cp1252 and passed the 'UTF-8' standard form."""
+    path = tmp_path / "list.csv"
+    path.write_bytes((HEADER + f"{A},café,point,core,amenity=cafe\n").encode("cp1252"))
+    assert main(["--sheet", str(path), "--strict", "--check", "--out", str(tmp_path / "i.jsonl")]) == 1
+    assert "row 2 is not UTF-8" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="not UTF-8"):
+        bundle_sheet.bundle_list(path)
