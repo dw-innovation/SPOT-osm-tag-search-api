@@ -1,7 +1,8 @@
 name: Tests
 
-# The test suite needs no Elasticsearch, model or network (TS16); the index file is checked
-# against the bundle sheet it is made from (TS3).
+# The test suite needs no Elasticsearch, model or network (TS16); the tag list
+# (datasets/SPOT_OSM-tag-bundles.csv, the one list of SPOT: decision B) is checked row by row and the
+# index file against it (TS3); a pull request gets a summary of the bundles it adds, removes or alters.
 
 on:
   push:
@@ -22,13 +23,22 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: The index file matches the bundle sheet
+      - name: The tag list passes its checks and the index file is not stale
         run: python -m app.search_engine.bundle_sheet --check
+
+      - name: What this pull request changes in the tag list
+        if: github.event_name == 'pull_request' && always()
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git show "FETCH_HEAD:datasets/SPOT_OSM-tag-bundles.csv" > "$RUNNER_TEMP/base.csv" 2>/dev/null || : > "$RUNNER_TEMP/base.csv"
+          python -m app.search_engine.bundle_sheet --changes "$RUNNER_TEMP/base.csv" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install
         run: |
           pip install --index-url https://download.pytorch.org/whl/cpu torch
-          pip install -r requirements.txt pytest "httpx<0.28"
+          pip install -r requirements.txt pytest "httpx<0.28" openpyxl
 
       - name: Test
         run: python -m pytest -q

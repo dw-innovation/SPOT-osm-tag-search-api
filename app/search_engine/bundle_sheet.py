@@ -1,7 +1,13 @@
-"""The tag bundle sheet as the index file the search is filled from (TS3, INF15, INF34, TS7).
+"""The tag bundle list and the index file the search is filled from (TS3, INF15, INF34, TS7).
 
-    python -m app.search_engine.bundle_sheet            # write datasets/imr-tag-search-indices.jsonl
-    python -m app.search_engine.bundle_sheet --check    # exit 1 when that file drifts from the sheet
+`datasets/SPOT_OSM-tag-bundles.csv` is the one tag list of SPOT (the user's decision B): every
+other copy is made from it. It is edited through pull requests; the checks below run in CI.
+
+    python -m app.search_engine.bundle_sheet              # check the list, write datasets/imr-tag-search-indices.jsonl
+    python -m app.search_engine.bundle_sheet --check      # write nothing; exit 1 on a problem or a stale index file
+    python -m app.search_engine.bundle_sheet --to-xlsx <file.xlsx>     # the list as an Excel file to edit
+    python -m app.search_engine.bundle_sheet --from-xlsx <file.xlsx>   # the edited Excel file back into the CSV
+    python -m app.search_engine.bundle_sheet --changes <old list.csv>  # what a change adds, removes or alters
     python -m app.search_engine.bundle_sheet --sheet <other.csv|.xlsx> --out <file.jsonl>
 
 The sheet (`datasets/SPOT_OSM-tag-bundles.csv`) has one row per bundle: `index` (the bundle id,
@@ -16,16 +22,26 @@ ids, and fewer bundles than the sheet). The conversion is the one of the data ge
 `tags_to_imr.py`, which wrote the index the live search holds. Only the standard library is
 needed for a .csv (UTF-8, else cp1252; `,` or `;`); an .xlsx needs `openpyxl`.
 
-The sheet is checked first: a row without descriptors is skipped and counted; a row without
-an id, an id used twice, a descriptor in two bundles, or a bundle without tags is an error.
+The sheet is checked first: a row without an id, an id used twice, a descriptor in two bundles,
+or a bundle without tags is an error. The list itself (the default `--sheet`, `--from-xlsx`, or
+`--strict`) is held to more (`lint`): its five columns in their order, ids that are UUIDs, no empty
+row and no row without descriptors, `area/point` and `core/prop` empty or one of their values,
+every tag with an operator, a key and a value, and the file in its standard form (UTF-8, `\n`,
+quotes only where needed), so a change shows in the pull request as the rows it changes and
+nothing else. Every message names the row (the line of the file; 1 = the header). For another
+sheet a row without descriptors is skipped and counted. In GitHub Actions the problems are also
+written as annotations on the file's lines.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import io
 import json
+import os
+import re
 import sys
 from dataclasses import dataclass, field
 from itertools import product
@@ -36,6 +52,9 @@ SHEET = ROOT / "datasets" / "SPOT_OSM-tag-bundles.csv"
 INDEX_FILE = ROOT / "datasets" / "imr-tag-search-indices.jsonl"
 COLUMNS = ("index", "descriptors", "area/point", "core/prop", "tags")
 SEPARATORS = ("=", ">", "~")  # the first one found in a tag is its operator
+AREA_POINT = ("", "point", "area", "area/point")
+CORE_PROP = ("", "core", "prop", "core/prop")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True)
@@ -115,6 +134,71 @@ def read_bundles(rows: list[dict]) -> Report:
     return report
 
 
+def tag_problem(tag: str) -> str | None:
+    """Why one tag of a bundle ("amenity=bar", "a|b=c", "x=1 AND y=2") cannot be read, or None."""
+    for part in (p.strip() for p in tag.split("AND")):
+        operator = next((o for o in SEPARATORS if o in part), None)
+        if operator is None:
+            return f"tag '{part}' has no operator (=, > or ~)"
+        pieces = part.split(operator)
+        if len(pieces) != 2:
+            return f"tag '{part}' has '{operator}' more than once"
+        key, value = (piece.strip(' "[]') for piece in pieces)
+        if not key or not value:
+            return f"tag '{part}' has no {'key' if not key else 'value'}"
+    return None
+
+
+def split_tags(tags: str) -> list[str]:
+    return [t.strip() for t in tags.split(",") if t.strip()]
+
+
+def standard_text(rows: list[list[str]]) -> str:
+    """The list as the CSV it is kept in: UTF-8, `\n` line ends, quotes only where needed."""
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    return out.getvalue()
+
+
+def lint(rows: list[dict], header: list[str] | None = None, raw: str | None = None) -> list[str]:
+    """The checks the list itself is held to, beyond `read_bundles`' (see the module's notes).
+    `header` is the file's first row, `raw` its text (for the standard form)."""
+    errors: list[str] = []
+    if header is not None and tuple(header) != COLUMNS:
+        errors.append(f"row 1: the columns must be {','.join(COLUMNS)} (found {','.join(header)})")
+    for number, row in enumerate(rows, start=2):
+        cells = {name: (row.get(name) or "") for name in COLUMNS}
+        if not any(value.strip() for value in row.values() if isinstance(value, str)):
+            errors.append(f"row {number}: empty row (delete it)")
+            continue
+        bundle_id = cells["index"].strip()
+        if not split_descriptors(cells["descriptors"]):
+            errors.append(f"row {number}: bundle {bundle_id or '?'} has no descriptors")
+        if bundle_id and not UUID.fullmatch(bundle_id):
+            errors.append(f"row {number}: bundle id '{bundle_id}' is not a UUID (lower case, 8-4-4-4-12)")
+        for name, allowed in (("area/point", AREA_POINT), ("core/prop", CORE_PROP)):
+            if cells[name].strip() not in allowed:
+                errors.append(f"row {number}: {name} is '{cells[name]}', not one of "
+                              f"{', '.join(repr(a) for a in allowed)}")
+        for tag in split_tags(cells["tags"]):
+            problem = tag_problem(tag)
+            if problem:
+                errors.append(f"row {number}: {problem}")
+    if raw is not None and not errors and header is not None:
+        standard = standard_text([list(COLUMNS)] + [[row.get(name) or "" for name in COLUMNS] for row in rows])
+        if raw != standard:
+            line = next((n for n, (a, b) in enumerate(zip(raw.splitlines(), standard.splitlines()), start=1)
+                         if a != b), min(len(raw.splitlines()), len(standard.splitlines())) + 1)
+            errors.append(f"row {line}: the file is not in the list's standard form (UTF-8, \\n line ends, "
+                          "quotes only where needed): python -m app.search_engine.bundle_sheet --tidy")
+    return errors
+
+
+def _row_number(error: str) -> int | None:
+    found = re.match(r"row (\d+):", error)
+    return int(found.group(1)) if found else None
+
+
 def _tag_filters(tags: list[str]):
     for tag in tags:
         if not tag:
@@ -156,11 +240,141 @@ def index_text(rows: list[dict]) -> str:
     return "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
 
 
-def convert(sheet: str | Path) -> tuple[Report, str]:
-    """The sheet's check and, when it has no errors, the index file's text."""
-    report = read_bundles(read_rows(sheet))
+def read_list(path: str | Path) -> tuple[list[str], list[dict], str]:
+    """The list's header, rows and text, read strictly: a .csv in UTF-8 with `,` (the list's own
+    form), or the first sheet of an .xlsx (its text is then the standard form of its rows)."""
+    path = Path(path)
+    if path.suffix.lower() in (".xlsx", ".xlsm"):
+        from openpyxl import load_workbook
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        values = [[_cell(v) for v in row] for row in workbook.worksheets[0].iter_rows(values_only=True)]
+        workbook.close()
+        header = [name.strip() for name in values[0]] if values else []
+        keep = [header.index(name) if name in header else None for name in COLUMNS]
+        missing = [name for name, at in zip(COLUMNS, keep) if at is None]
+        if missing:
+            raise ValueError(f"{path}: no column {', '.join(missing)} in the first row")
+        body = [[row[at] if at < len(row) else "" for at in keep] for row in values[1:]]
+        body = [row for row in body if any(cell.strip() for cell in row)]  # Excel's blank rows
+        rows = [dict(zip(COLUMNS, row)) for row in body]
+        return list(COLUMNS), rows, standard_text([list(COLUMNS)] + body)
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252")
+    reader = csv.reader(io.StringIO(text, newline=""))
+    header = next(reader, [])
+    rows = [dict(zip(header, cells)) for cells in reader]
+    return header, rows, text
+
+
+def convert(sheet: str | Path, strict: bool = False) -> tuple[Report, str]:
+    """The sheet's check and, when it has no errors, the index file's text. `strict` holds it to
+    the list's own checks (`lint`) as well."""
+    if strict:
+        header, rows, raw = read_list(sheet)
+        report = read_bundles(rows)
+        report.errors = sorted(lint(rows, header, raw) + report.errors, key=lambda e: _row_number(e) or 0)
+    else:
+        report = read_bundles(read_rows(sheet))
     text = "" if report.errors else index_text(index_rows(report.bundles))
     return report, text
+
+
+def version(path: str | Path = SHEET) -> str:
+    """The list's version: the first 16 hex digits of the sha256 of the file."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
+def bundle_list(path: str | Path = SHEET) -> dict:
+    """The list as the tag search serves it (`GET /bundles`): its version and every bundle with
+    its id, name (the first descriptor), descriptors, tags (as written) and their filters.
+    Raises ValueError, naming the rows, when the list does not pass its checks."""
+    header, rows, raw = read_list(path)
+    report = read_bundles(rows)
+    errors = lint(rows, header, raw) + report.errors
+    if errors:
+        raise ValueError(f"{len(errors)} problems in the tag list, first: {errors[0]}")
+    by_row = {number: row for number, row in enumerate(rows, start=2)}
+    bundles = [{"id": b.id, "name": b.descriptors[0], "descriptors": list(b.descriptors), "tags": b.tags,
+                "imr": tags_to_imr(b.tags), "area_point": by_row[b.row]["area/point"].strip(),
+                "core_prop": by_row[b.row]["core/prop"].strip(), "row": b.row} for b in report.bundles]
+    return {"version": version(path), "count": len(bundles), "bundles": bundles}
+
+
+def write_xlsx(rows: list[dict], out: str | Path) -> None:
+    """The list as an Excel file (one sheet, the five columns as text), to edit and read back."""
+    from openpyxl import Workbook
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "SPOT_OSM-tag-bundles"
+    sheet.append(list(COLUMNS))
+    for row in rows:
+        sheet.append([row.get(name) or "" for name in COLUMNS])
+    for column, width in zip("ABCDE", (38, 60, 11, 10, 80)):
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = "A2"
+    workbook.save(out)
+
+
+def _tokens(value: str, separator: str) -> list[str]:
+    out = []
+    for part in (p.strip() for p in value.split(separator)):
+        if part and part not in out:
+            out.append(part)
+    return out
+
+
+def _plus_minus(old: str, new: str, separator: str) -> str:
+    before, after = _tokens(old, separator), _tokens(new, separator)
+    added = [t for t in after if t not in before]
+    removed = [t for t in before if t not in after]
+    parts = [f"+`{t}`" for t in added] + [f"-`{t}`" for t in removed]
+    return " ".join(parts) if parts else "order or spacing only"
+
+
+def changes(old_rows: list[dict], new_rows: list[dict]) -> str:
+    """What a change of the list adds, removes and alters, bundle by bundle, as Markdown (the CI
+    writes it into the pull request's summary)."""
+    def by_id(rows):
+        return {(r.get("index") or "").strip(): r for r in rows if (r.get("index") or "").strip()}
+    old, new = by_id(old_rows), by_id(new_rows)
+    added = [i for i in new if i not in old]
+    removed = [i for i in old if i not in new]
+    altered = [i for i in new if i in old and any((new[i].get(c) or "") != (old[i].get(c) or "") for c in COLUMNS)]
+    common_old = [i for i in old if i in new]
+    common_new = [i for i in new if i in old]
+    moved = sum(1 for a, b in zip(common_old, common_new) if a != b)
+
+    def name(row):
+        words = split_descriptors(row.get("descriptors") or "")
+        return words[0] if words else "?"
+
+    lines = ["## Tag list changes", "",
+             f"{len(added)} added, {len(removed)} removed, {len(altered)} altered "
+             f"({len(old)} -> {len(new)} bundles){'; the order of bundles changed' if moved else ''}."]
+    if added:
+        lines += ["", "### Added"]
+        lines += [f"- **{name(new[i])}** (`{i}`): descriptors `{new[i].get('descriptors')}`; "
+                  f"tags `{new[i].get('tags')}`" for i in added]
+    if removed:
+        lines += ["", "### Removed"]
+        lines += [f"- **{name(old[i])}** (`{i}`): tags `{old[i].get('tags')}`" for i in removed]
+    if altered:
+        lines += ["", "### Altered"]
+        for i in altered:
+            parts = []
+            for column, separator in (("descriptors", "|"), ("tags", ",")):
+                if (old[i].get(column) or "") != (new[i].get(column) or ""):
+                    parts.append(f"{column} {_plus_minus(old[i].get(column) or '', new[i].get(column) or '', separator)}")
+            for column in ("area/point", "core/prop"):
+                if (old[i].get(column) or "") != (new[i].get(column) or ""):
+                    parts.append(f"{column} '{old[i].get(column)}' -> '{new[i].get(column)}'")
+            lines.append(f"- **{name(new[i])}** (`{i}`): " + "; ".join(parts))
+    if not (added or removed or altered):
+        lines += ["", "No bundle changed."]
+    return "\n".join(lines) + "\n"
 
 
 def drift(expected: str, actual: str) -> str:
@@ -179,19 +393,68 @@ def drift(expected: str, actual: str) -> str:
     return "; ".join(parts) + f" ({sample})"
 
 
+def _report_errors(errors: list[str], sheet: str) -> None:
+    annotate = os.getenv("GITHUB_ACTIONS") == "true"
+    try:
+        shown = Path(sheet).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        shown = sheet
+    for error in errors:
+        print(f"error: {error}", file=sys.stderr)
+        line = _row_number(error)
+        if annotate and line:
+            print(f"::error file={shown},line={line}::{error}")
+    print(f"{sheet}: {len(errors)} problems, nothing written", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sheet", default=str(SHEET))
     parser.add_argument("--out", default=str(INDEX_FILE))
     parser.add_argument("--check", action="store_true",
-                        help="write nothing; exit 1 when the index file differs from the sheet")
+                        help="write nothing; exit 1 on a problem in the list or when the index file differs from it")
+    parser.add_argument("--strict", action="store_true",
+                        help="hold another --sheet to the list's own checks (the list itself always is)")
+    parser.add_argument("--to-xlsx", metavar="FILE", help="write the list as an Excel file to edit, and stop")
+    parser.add_argument("--from-xlsx", metavar="FILE",
+                        help="read an edited Excel file, check it, write it as the list (--sheet), then the index file")
+    parser.add_argument("--tidy", action="store_true",
+                        help="rewrite the list in its standard form (same rows), then the index file")
+    parser.add_argument("--changes", metavar="OLD",
+                        help="print what the list changes against an older copy (Markdown), and stop")
     args = parser.parse_args(argv)
+    strict = args.strict or Path(args.sheet).resolve() == SHEET.resolve() or bool(args.from_xlsx) or args.tidy
 
-    report, text = convert(args.sheet)
-    for error in report.errors:
-        print(f"error: {error}", file=sys.stderr)
+    if args.changes:
+        old = read_list(args.changes)[1] if Path(args.changes).exists() and Path(args.changes).stat().st_size else []
+        print(changes(old, read_list(args.sheet)[1]), end="")
+        return 0
+    if args.to_xlsx:
+        header, rows, _ = read_list(args.sheet)
+        write_xlsx(rows, args.to_xlsx)
+        print(f"{len(rows)} rows of {args.sheet} written to {args.to_xlsx}; "
+              f"edit it, then: python -m app.search_engine.bundle_sheet --from-xlsx {args.to_xlsx}")
+        return 0
+    if args.from_xlsx or args.tidy:
+        source = args.from_xlsx or args.sheet
+        try:
+            header, rows, _ = read_list(source)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        if not args.from_xlsx:
+            rows = [row for row in rows if any((row.get(c) or "").strip() for c in COLUMNS)]
+        text = standard_text([list(COLUMNS)] + [[row.get(name) or "" for name in COLUMNS] for row in rows])
+        errors = lint(rows, list(COLUMNS)) + read_bundles(rows).errors
+        if errors:
+            _report_errors(sorted(errors, key=lambda e: _row_number(e) or 0), source)
+            return 1
+        Path(args.sheet).write_text(text, encoding="utf-8", newline="")
+        print(f"{len(rows)} bundles written to {args.sheet}")
+
+    report, text = convert(args.sheet, strict=strict)
     if report.errors:
-        print(f"{args.sheet}: {len(report.errors)} errors, nothing written", file=sys.stderr)
+        _report_errors(report.errors, args.sheet)
         return 1
     rows = text.count("\n")
     skipped = f", {len(report.skipped_rows)} rows without descriptors skipped" if report.skipped_rows else ""
@@ -199,8 +462,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         current = out.read_text(encoding="utf-8") if out.exists() else ""
         if current != text:
-            print(f"{out} drifts from {args.sheet}: {drift(text, current)}. "
-                  f"Regenerate it: python -m app.search_engine.bundle_sheet", file=sys.stderr)
+            message = (f"{out} is stale: it drifts from {args.sheet}: {drift(text, current)}. "
+                       f"Regenerate it: python -m app.search_engine.bundle_sheet")
+            print(message, file=sys.stderr)
+            if os.getenv("GITHUB_ACTIONS") == "true":
+                print(f"::error file=datasets/{out.name}::{message}")
             return 1
         print(f"{out} matches {args.sheet}: {len(report.bundles)} bundles, {rows} rows{skipped}")
         return 0
